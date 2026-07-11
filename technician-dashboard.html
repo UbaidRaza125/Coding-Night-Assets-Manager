@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Technician Dashboard — Maintain IQ</title>
+<link rel="stylesheet" href="style.css" />
+<style>
+  .issue-card {
+    padding: 22px 24px;
+    margin-bottom: 16px;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 20px;
+    align-items: center;
+  }
+  @media (max-width: 700px) { .issue-card { grid-template-columns: 1fr; } }
+  .issue-card-head { display:flex; align-items:center; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+  .issue-card-title { font-size: 15.5px; font-weight: 600; }
+  .issue-card-desc { font-size: 13.5px; color: var(--text-dim); line-height: 1.6; margin-bottom: 10px; }
+  .issue-card-meta { display:flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--text-faint); font-family: var(--font-mono); }
+  .issue-card-notes { margin-top: 12px; padding: 12px 14px; background: var(--bg-elevated); border-radius: var(--radius-sm); font-size: 13px; color: var(--text-dim); border-left: 3px solid var(--good); }
+  .issue-card-actions { display:flex; flex-direction:column; gap:10px; min-width: 140px; }
+</style>
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="bg-glow-a"></div>
+  <div class="bg-glow-b"></div>
+
+  <div id="sidebar-root"></div>
+
+  <main class="app-main">
+    <div class="flex-between mb-32">
+      <div>
+        <div class="eyebrow">Technician Console</div>
+        <h1 class="section-title" style="margin-top:10px; font-size:28px;">My Assigned Issues</h1>
+      </div>
+    </div>
+
+    <div class="stat-grid" id="statGrid"></div>
+
+    <div class="tab-row">
+      <button class="tab-btn active" data-filter="active">Active</button>
+      <button class="tab-btn" data-filter="resolved">Resolved</button>
+      <button class="tab-btn" data-filter="all">All</button>
+    </div>
+
+    <div id="issuesList"></div>
+  </main>
+
+  <!-- Resolve Modal -->
+  <div class="modal-overlay" id="resolveModalOverlay">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 style="font-size:17px;">Resolve Ticket</h3>
+        <button class="modal-close" id="closeResolveModal">&times;</button>
+      </div>
+      <form id="resolveForm">
+        <p style="font-size:13px; color:var(--text-dim); margin-bottom:18px;" id="resolveIssueDesc"></p>
+        <div class="field">
+          <label for="maintenanceNotes">Maintenance Notes</label>
+          <textarea id="maintenanceNotes" placeholder="Describe what was done to fix this issue..." required></textarea>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost btn-full" id="cancelResolveModal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-full">Mark Resolved</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
+
+  <script src="storage.js"></script>
+  <script src="sidebar.js"></script>
+  <script src="toast.js"></script>
+  <script>
+    const currentUser = requireRole("technician");
+
+    let currentFilter = "active";
+
+    function fmtDate(iso) {
+      if (!iso) return "—";
+      return new Date(iso).toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+    }
+
+    function statusBadge(status) {
+      const map = { Pending: "pending", Assigned: "assigned", Resolved: "resolved" };
+      return `<span class="badge badge-${map[status] || "pending"}"><span class="badge-dot ${status !== 'Resolved' ? 'pulse' : ''}"></span>${status}</span>`;
+    }
+
+    function renderStats() {
+      const mine = getIssuesByTechnician(currentUser.id);
+      const active = mine.filter(i => i.status === "Assigned").length;
+      const resolved = mine.filter(i => i.status === "Resolved").length;
+
+      document.getElementById("statGrid").innerHTML = `
+        <div class="stat-card">
+          <div class="stat-card-top"><span class="eyebrow">Assigned</span></div>
+          <div class="stat-value" style="color:var(--cyan)">${mine.length}</div>
+          <div class="stat-label">Total tickets assigned to you</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-top"><span class="eyebrow">Active</span></div>
+          <div class="stat-value" style="color:var(--warn)">${active}</div>
+          <div class="stat-label">Awaiting resolution</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-top"><span class="eyebrow">Resolved</span></div>
+          <div class="stat-value" style="color:var(--good)">${resolved}</div>
+          <div class="stat-label">Closed by you</div>
+        </div>
+      `;
+    }
+
+    function renderIssues() {
+      let mine = getIssuesByTechnician(currentUser.id);
+      if (currentFilter === "active") mine = mine.filter(i => i.status === "Assigned");
+      if (currentFilter === "resolved") mine = mine.filter(i => i.status === "Resolved");
+      mine.sort((a,b) => new Date(b.dateReported) - new Date(a.dateReported));
+
+      const list = document.getElementById("issuesList");
+
+      if (!mine.length) {
+        list.innerHTML = `
+          <div class="card">
+            <div class="empty-state">
+              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+              <p>No ${currentFilter === "all" ? "" : currentFilter} issues to show right now.</p>
+            </div>
+          </div>`;
+        return;
+      }
+
+      list.innerHTML = mine.map(i => {
+        const asset = getAssetById(i.assetId);
+        return `
+          <div class="issue-card">
+            <div>
+              <div class="issue-card-head">
+                <span class="issue-card-title">${asset ? asset.name : "Unknown Asset"}</span>
+                ${statusBadge(i.status)}
+              </div>
+              <p class="issue-card-desc">${i.description}</p>
+              <div class="issue-card-meta">
+                <span>TICKET: ${i.id}</span>
+                <span>REPORTED BY: ${i.reporterName}</span>
+                <span>DATE: ${fmtDate(i.dateReported)}</span>
+                ${asset ? `<span>LOCATION: ${asset.location}</span>` : ""}
+              </div>
+              ${i.status === "Resolved" ? `<div class="issue-card-notes"><strong>Notes:</strong> ${i.maintenanceNotes}</div>` : ""}
+            </div>
+            <div class="issue-card-actions">
+              ${i.status === "Assigned" ? `<button class="btn btn-primary btn-sm" onclick="openResolveModal('${i.id}')">Resolve</button>` : `<span class="mono" style="color:var(--text-faint); font-size:11px;">Resolved ${fmtDate(i.dateResolved)}</span>`}
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentFilter = btn.dataset.filter;
+        renderIssues();
+      });
+    });
+
+    // --- Resolve modal ---
+    const resolveModal = document.getElementById("resolveModalOverlay");
+    let currentResolveId = null;
+
+    function openResolveModal(issueId) {
+      currentResolveId = issueId;
+      const issue = getIssueById(issueId);
+      const asset = getAssetById(issue.assetId);
+      document.getElementById("resolveIssueDesc").textContent = `${asset ? asset.name : "Unknown asset"}: "${issue.description}"`;
+      document.getElementById("maintenanceNotes").value = "";
+      resolveModal.classList.add("show");
+    }
+    function closeResolveModal() { resolveModal.classList.remove("show"); currentResolveId = null; }
+    document.getElementById("closeResolveModal").addEventListener("click", closeResolveModal);
+    document.getElementById("cancelResolveModal").addEventListener("click", closeResolveModal);
+    resolveModal.addEventListener("click", (e) => { if (e.target === resolveModal) closeResolveModal(); });
+
+    document.getElementById("resolveForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const notes = document.getElementById("maintenanceNotes").value.trim();
+      updateIssue(currentResolveId, { status: "Resolved", maintenanceNotes: notes, dateResolved: new Date().toISOString() });
+      closeResolveModal();
+      renderStats();
+      renderIssues();
+      showToast("Ticket marked as resolved");
+    });
+
+    // init
+    renderSidebar("myissues");
+    renderStats();
+    renderIssues();
+  </script>
+</body>
+</html>

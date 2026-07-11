@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Admin Dashboard — Maintain IQ</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="bg-glow-a"></div>
+  <div class="bg-glow-b"></div>
+
+  <div id="sidebar-root"></div>
+
+  <main class="app-main">
+    <div class="flex-between mb-32">
+      <div>
+        <div class="eyebrow">Admin Console</div>
+        <h1 class="section-title" style="margin-top:10px; font-size:28px;">Command Center</h1>
+      </div>
+    </div>
+
+    <div class="stat-grid" id="statGrid"></div>
+
+    <div class="tab-row">
+      <button class="tab-btn" data-tab="assets">Assets</button>
+      <button class="tab-btn" data-tab="issues">Issues</button>
+      <button class="tab-btn" data-tab="technicians">Technicians</button>
+    </div>
+
+    <!-- ASSETS TAB -->
+    <div class="tab-panel" id="tab-assets">
+      <div class="flex-between mb-24">
+        <h2 class="section-title" style="font-size:17px;">Registered Assets</h2>
+        <button class="btn btn-primary btn-sm" id="openAddAssetModal">+ Add Asset</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Asset</th><th>Category</th><th>Location</th><th>Health</th><th>Added</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="assetsTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ISSUES TAB -->
+    <div class="tab-panel" id="tab-issues">
+      <div class="flex-between mb-24">
+        <h2 class="section-title" style="font-size:17px;">Reported Issues</h2>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Ticket</th><th>Asset</th><th>Description</th><th>Reporter</th><th>Status</th><th>Assigned To</th><th>Reported</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="issuesTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TECHNICIANS TAB -->
+    <div class="tab-panel" id="tab-technicians">
+      <div class="flex-between mb-24">
+        <h2 class="section-title" style="font-size:17px;">Technician Roster</h2>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Name</th><th>Email</th><th>Active Tickets</th><th>Resolved</th></tr>
+          </thead>
+          <tbody id="techniciansTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- Add Asset Modal -->
+  <div class="modal-overlay" id="assetModalOverlay">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 style="font-size:17px;">Add New Asset</h3>
+        <button class="modal-close" id="closeAssetModal">&times;</button>
+      </div>
+      <form id="addAssetForm">
+        <div class="field">
+          <label for="assetName">Asset Name</label>
+          <input type="text" id="assetName" placeholder="e.g. Projector — Room 204" required />
+        </div>
+        <div class="field">
+          <label for="assetCategory">Category</label>
+          <input type="text" id="assetCategory" placeholder="e.g. Projector, HVAC, Generator" required />
+        </div>
+        <div class="field">
+          <label for="assetLocation">Location</label>
+          <input type="text" id="assetLocation" placeholder="e.g. Block B, Floor 2" required />
+        </div>
+        <div class="field">
+          <label for="assetHealth">Initial Health Status</label>
+          <select id="assetHealth" required>
+            <option value="Good">Good</option>
+            <option value="Warning">Warning</option>
+            <option value="Critical">Critical</option>
+          </select>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost btn-full" id="cancelAssetModal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-full">Save Asset</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Assign Technician Modal -->
+  <div class="modal-overlay" id="assignModalOverlay">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 style="font-size:17px;">Assign Technician</h3>
+        <button class="modal-close" id="closeAssignModal">&times;</button>
+      </div>
+      <form id="assignForm">
+        <p style="font-size:13px; color:var(--text-dim); margin-bottom:18px;" id="assignIssueDesc"></p>
+        <div class="field">
+          <label for="technicianSelect">Technician</label>
+          <select id="technicianSelect" required></select>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost btn-full" id="cancelAssignModal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-full">Assign</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
+
+  <script src="storage.js"></script>
+  <script src="sidebar.js"></script>
+  <script src="toast.js"></script>
+  <script>
+    requireRole("admin");
+
+    function activeTabFromHash() {
+      const h = window.location.hash.replace("#", "");
+      return ["assets", "issues", "technicians"].includes(h) ? h : "assets";
+    }
+
+    function setTab(tab) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === `tab-${tab}`));
+      window.location.hash = tab;
+      renderSidebar(tab === "technicians" ? "technicians" : tab);
+    }
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => setTab(btn.dataset.tab));
+    });
+
+    function healthBadge(status) {
+      const map = { Good: "good", Warning: "warning", Critical: "critical" };
+      const cls = map[status] || "good";
+      const speed = status === "Critical" ? "fast" : status === "Warning" ? "" : "slow";
+      return `<span class="badge badge-${cls}"><span class="badge-dot ${status !== 'Good' ? 'pulse' : ''}"></span>${status}</span>`;
+    }
+
+    function statusBadge(status) {
+      const map = { Pending: "pending", Assigned: "assigned", Resolved: "resolved" };
+      const cls = map[status] || "pending";
+      return `<span class="badge badge-${cls}"><span class="badge-dot ${status === 'Pending' ? 'pulse' : ''}"></span>${status}</span>`;
+    }
+
+    function fmtDate(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      return d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+    }
+
+    function renderStats() {
+      const assets = getAssets();
+      const issues = getIssues();
+      const pending = issues.filter(i => i.status === "Pending").length;
+      const resolved = issues.filter(i => i.status === "Resolved").length;
+      const critical = assets.filter(a => a.healthStatus === "Critical").length;
+
+      document.getElementById("statGrid").innerHTML = `
+        <div class="stat-card">
+          <div class="stat-card-top"><span class="eyebrow">Assets</span></div>
+          <div class="stat-value" style="color:var(--cyan)">${assets.length}</div>
+          <div class="stat-label">Total tracked assets</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-top"><span class="eyebrow">Pending</span></div>
+          <div class="stat-value" style="color:var(--warn)">${pending}</div>
+          <div class="stat-label">Awaiting assignment</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-top"><span class="eyebrow">Resolved</span></div>
+          <div class="stat-value" style="color:var(--good)">${resolved}</div>
+          <div class="stat-label">Closed tickets</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-top"><span class="eyebrow">Critical</span></div>
+          <div class="stat-value" style="color:var(--critical)">${critical}</div>
+          <div class="stat-label">Assets needing attention</div>
+        </div>
+      `;
+    }
+
+    function renderAssetsTable() {
+      const assets = getAssets();
+      const body = document.getElementById("assetsTableBody");
+      if (!assets.length) {
+        body.innerHTML = `<tr><td colspan="6"><div class="empty-state"><p>No assets registered yet. Add your first asset to begin tracking.</p></div></td></tr>`;
+        return;
+      }
+      body.innerHTML = assets.map(a => `
+        <tr>
+          <td data-label="Asset"><strong>${a.name}</strong></td>
+          <td data-label="Category">${a.category}</td>
+          <td data-label="Location">${a.location}</td>
+          <td data-label="Health">${healthBadge(a.healthStatus)}</td>
+          <td data-label="Added" class="mono">${fmtDate(a.dateAdded)}</td>
+          <td data-label="Actions">
+            <button class="btn btn-ghost btn-sm" onclick="cycleHealth('${a.id}')">Update Health</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    function cycleHealth(id) {
+      const order = ["Good", "Warning", "Critical"];
+      const asset = getAssetById(id);
+      const next = order[(order.indexOf(asset.healthStatus) + 1) % order.length];
+      updateAsset(id, { healthStatus: next });
+      renderAssetsTable();
+      renderStats();
+      showToast(`${asset.name} health set to ${next}`);
+    }
+
+    function renderIssuesTable() {
+      const issues = [...getIssues()].sort((a,b) => new Date(b.dateReported) - new Date(a.dateReported));
+      const body = document.getElementById("issuesTableBody");
+      if (!issues.length) {
+        body.innerHTML = `<tr><td colspan="8"><div class="empty-state"><p>No issues reported yet.</p></div></td></tr>`;
+        return;
+      }
+      body.innerHTML = issues.map(i => {
+        const asset = getAssetById(i.assetId);
+        const tech = i.assignedTo ? getUserById(i.assignedTo) : null;
+        const canAssign = i.status === "Pending";
+        return `
+          <tr>
+            <td data-label="Ticket" class="mono">${i.id}</td>
+            <td data-label="Asset">${asset ? asset.name : "Unknown"}</td>
+            <td data-label="Description" style="max-width:220px;">${i.description}</td>
+            <td data-label="Reporter">${i.reporterName}</td>
+            <td data-label="Status">${statusBadge(i.status)}</td>
+            <td data-label="Assigned To">${tech ? tech.name : "—"}</td>
+            <td data-label="Reported" class="mono">${fmtDate(i.dateReported)}</td>
+            <td data-label="Actions">
+              ${canAssign ? `<button class="btn btn-primary btn-sm" onclick="openAssignModal('${i.id}')">Assign</button>` : `<span class="mono" style="color:var(--text-faint)">—</span>`}
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderTechniciansTable() {
+      const techs = getTechnicians();
+      const issues = getIssues();
+      const body = document.getElementById("techniciansTableBody");
+      if (!techs.length) {
+        body.innerHTML = `<tr><td colspan="4"><div class="empty-state"><p>No technicians registered.</p></div></td></tr>`;
+        return;
+      }
+      body.innerHTML = techs.map(t => {
+        const assigned = issues.filter(i => i.assignedTo === t.id);
+        const active = assigned.filter(i => i.status === "Assigned").length;
+        const resolved = assigned.filter(i => i.status === "Resolved").length;
+        return `
+          <tr>
+            <td data-label="Name"><strong>${t.name}</strong></td>
+            <td data-label="Email" class="mono">${t.email}</td>
+            <td data-label="Active Tickets">${active}</td>
+            <td data-label="Resolved">${resolved}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderAll() {
+      renderStats();
+      renderAssetsTable();
+      renderIssuesTable();
+      renderTechniciansTable();
+    }
+
+    // --- Add Asset modal ---
+    const assetModal = document.getElementById("assetModalOverlay");
+    function toggleAssetModal(show) { assetModal.classList.toggle("show", show); }
+    document.getElementById("openAddAssetModal").addEventListener("click", () => toggleAssetModal(true));
+    document.getElementById("closeAssetModal").addEventListener("click", () => toggleAssetModal(false));
+    document.getElementById("cancelAssetModal").addEventListener("click", () => toggleAssetModal(false));
+    document.getElementById("addAssetForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const asset = addAsset({
+        name: document.getElementById("assetName").value.trim(),
+        category: document.getElementById("assetCategory").value.trim(),
+        location: document.getElementById("assetLocation").value.trim(),
+        healthStatus: document.getElementById("assetHealth").value,
+      });
+      e.target.reset();
+      toggleAssetModal(false);
+      renderAll();
+      showToast(`Asset "${asset.name}" added successfully`);
+    });
+
+    // --- Assign Technician modal ---
+    const assignModal = document.getElementById("assignModalOverlay");
+    let currentAssignIssueId = null;
+
+    function openAssignModal(issueId) {
+      currentAssignIssueId = issueId;
+      const issue = getIssueById(issueId);
+      const asset = getAssetById(issue.assetId);
+      document.getElementById("assignIssueDesc").textContent = `${asset ? asset.name : "Unknown asset"}: "${issue.description}"`;
+
+      const select = document.getElementById("technicianSelect");
+      const techs = getTechnicians();
+      select.innerHTML = techs.map(t => `<option value="${t.id}">${t.name}</option>`).join("");
+      assignModal.classList.add("show");
+    }
+    function closeAssignModal() { assignModal.classList.remove("show"); currentAssignIssueId = null; }
+    document.getElementById("closeAssignModal").addEventListener("click", closeAssignModal);
+    document.getElementById("cancelAssignModal").addEventListener("click", closeAssignModal);
+
+    document.getElementById("assignForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const techId = document.getElementById("technicianSelect").value;
+      const tech = getUserById(techId);
+      updateIssue(currentAssignIssueId, { assignedTo: techId, status: "Assigned" });
+      closeAssignModal();
+      renderAll();
+      showToast(`Ticket assigned to ${tech.name}`);
+    });
+
+    // close modals on overlay click
+    [assetModal, assignModal].forEach(overlay => {
+      overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.classList.remove("show"); });
+    });
+
+    // init
+    const initialTab = activeTabFromHash();
+    renderAll();
+    renderSidebar(initialTab);
+    setTab(initialTab);
+    window.addEventListener("hashchange", () => setTab(activeTabFromHash()));
+  </script>
+</body>
+</html>

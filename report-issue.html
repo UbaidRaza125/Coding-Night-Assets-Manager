@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Report an Issue — Maintain IQ</title>
+<link rel="stylesheet" href="style.css" />
+<style>
+  .report-wrap { min-height: 100vh; padding: 60px 20px 60px; display:flex; align-items:flex-start; justify-content:center; }
+  .report-grid { display:grid; grid-template-columns: 1.2fr 0.8fr; gap: 26px; max-width: 980px; width:100%; align-items:start; }
+  @media (max-width: 860px) { .report-grid { grid-template-columns: 1fr; } }
+  .report-box { padding: 36px; }
+  .report-back { display:inline-flex; align-items:center; gap:8px; font-size:12.5px; color: var(--text-faint); margin-bottom: 22px; transition: color 0.25s var(--ease); }
+  .report-back:hover { color: var(--cyan); }
+  .report-title { font-size: 24px; margin-bottom: 6px; }
+  .report-sub { font-size: 13.5px; color: var(--text-dim); margin-bottom: 28px; }
+  .success-box { display:none; text-align:center; padding: 50px 30px; }
+  .success-box.show { display:block; }
+  .success-icon { width: 64px; height:64px; margin: 0 auto 20px; border-radius: 50%; background: var(--good-dim); border: 1px solid rgba(45,212,167,0.4); display:flex; align-items:center; justify-content:center; }
+  .success-icon svg { width:28px; height:28px; color: var(--good); }
+  .success-box h2 { font-size: 20px; margin-bottom: 10px; }
+  .success-box p { color: var(--text-dim); font-size: 13.5px; margin-bottom: 26px; }
+  .ticket-id { font-family: var(--font-mono); color: var(--cyan); background: var(--cyan-dim); padding: 3px 10px; border-radius: 6px; }
+
+  .qr-panel { padding: 30px; text-align:center; position: sticky; top: 30px; }
+  .qr-panel .eyebrow { justify-content:center; margin-bottom: 16px; }
+  .qr-img-wrap { background: #fff; padding: 14px; border-radius: var(--radius-md); display:inline-block; margin-bottom: 16px; }
+  .qr-img-wrap img { display:block; width: 150px; height: 150px; }
+  .qr-panel h4 { font-size: 14px; margin-bottom: 6px; }
+  .qr-panel p { font-size: 12.5px; color: var(--text-dim); line-height: 1.6; }
+  .qr-placeholder { color: var(--text-faint); font-size: 12.5px; padding: 40px 10px; }
+</style>
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="bg-glow-a"></div>
+  <div class="bg-glow-b"></div>
+
+  <div class="report-wrap">
+    <div class="report-grid">
+      <div class="report-box glass-panel">
+        <a href="index.html" class="report-back">&larr; Back to landing page</a>
+
+        <div id="formView">
+          <h1 class="report-title">Report a Broken Asset</h1>
+          <p class="report-sub">No account needed. Select the asset, describe the fault, and it goes straight into the queue.</p>
+
+          <form id="reportForm">
+            <div class="field">
+              <label for="assetSelect">Asset</label>
+              <select id="assetSelect" required>
+                <option value="" disabled selected>Select the affected asset</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="description">Describe the issue</label>
+              <textarea id="description" placeholder="e.g. The AC is leaking water and making a loud noise." required></textarea>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="reporterName">Your name</label>
+                <input type="text" id="reporterName" placeholder="Full name" required />
+              </div>
+              <div class="field">
+                <label for="reporterContact">Contact number</label>
+                <input type="text" id="reporterContact" placeholder="03XX-XXXXXXX" required />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-full">Submit Report</button>
+          </form>
+        </div>
+
+        <div class="success-box" id="successView">
+          <div class="success-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
+          </div>
+          <h2>Report submitted</h2>
+          <p>Your ticket <span class="ticket-id" id="ticketIdText"></span> has been logged as <strong>Pending</strong>. A technician will be assigned shortly.</p>
+          <button class="btn btn-ghost" id="reportAnotherBtn">Report Another Issue</button>
+        </div>
+      </div>
+
+      <div class="qr-panel glass-panel">
+        <div class="eyebrow">Asset QR Tag</div>
+        <div id="qrContainer">
+          <div class="qr-placeholder">Select an asset to preview its QR maintenance tag</div>
+        </div>
+        <h4 id="qrAssetName" style="display:none;"></h4>
+        <p id="qrAssetHint" style="display:none;">Scan this tag on-site to jump straight to this asset's report form.</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="storage.js"></script>
+  <script>
+    const assetSelect = document.getElementById("assetSelect");
+    const assets = getAssets();
+
+    assets.forEach((a) => {
+      const opt = document.createElement("option");
+      opt.value = a.id;
+      opt.textContent = `${a.name} — ${a.location}`;
+      assetSelect.appendChild(opt);
+    });
+
+    // pre-select asset if arriving via ?asset=AST-xxx (mock QR deep link)
+    const params = new URLSearchParams(window.location.search);
+    const presetAsset = params.get("asset");
+    if (presetAsset && assets.some(a => a.id === presetAsset)) {
+      assetSelect.value = presetAsset;
+    }
+
+    function updateQR() {
+      const id = assetSelect.value;
+      const asset = getAssetById(id);
+      const container = document.getElementById("qrContainer");
+      const nameEl = document.getElementById("qrAssetName");
+      const hintEl = document.getElementById("qrAssetHint");
+
+      if (!asset) {
+        container.innerHTML = `<div class="qr-placeholder">Select an asset to preview its QR maintenance tag</div>`;
+        nameEl.style.display = "none";
+        hintEl.style.display = "none";
+        return;
+      }
+
+      const deepLink = `${window.location.origin}${window.location.pathname}?asset=${asset.id}`;
+      const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(deepLink)}`;
+
+      container.innerHTML = `<div class="qr-img-wrap"><img src="${qrUrl}" alt="QR code for ${asset.name}" /></div>`;
+      nameEl.textContent = asset.name;
+      nameEl.style.display = "block";
+      hintEl.style.display = "block";
+    }
+
+    assetSelect.addEventListener("change", updateQR);
+    if (presetAsset) updateQR();
+
+    document.getElementById("reportForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const newIssue = addIssue({
+        assetId: assetSelect.value,
+        description: document.getElementById("description").value.trim(),
+        reporterName: document.getElementById("reporterName").value.trim(),
+        reporterContact: document.getElementById("reporterContact").value.trim(),
+      });
+
+      document.getElementById("formView").style.display = "none";
+      document.getElementById("ticketIdText").textContent = newIssue.id;
+      document.getElementById("successView").classList.add("show");
+    });
+
+    document.getElementById("reportAnotherBtn").addEventListener("click", () => {
+      document.getElementById("reportForm").reset();
+      document.getElementById("successView").classList.remove("show");
+      document.getElementById("formView").style.display = "block";
+      updateQR();
+    });
+  </script>
+</body>
+</html> 
